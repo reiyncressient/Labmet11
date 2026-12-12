@@ -16,17 +16,17 @@ input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-siz
 <button id="go">Mulai ujian</button><div id="err" style="color:#f88"></div>
 <small>Selama ujian, jangan keluar dari halaman ini. Setiap keluar tercatat dan akan mengunci akses.</small></div>
 <div id="pages"></div>
-  <div id="zoom" style="display:none"><button id="zm">−</button><button id="zp">+</button></div>
+<div id="zoom" style="display:none"><button id="zm">−</button><button id="zp">+</button></div>
 <div id="warn"><div><h2>Pelanggaran tercatat</h2><p>Anda meninggalkan halaman ujian (<span id="n"></span>).<br>Pada batas tertentu akses Anda dikunci.</p><button id="back">Kembali ke soal</button></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let tok, nim, nama, armed = false, last = 0;
+let tok, nim, nama, armed = false, last = 0, z = 1;
 const hdr = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok });
 const fs = async () => { try { await document.documentElement.requestFullscreen(); } catch (e) {} };
 
 function lock() {
-  $('pages').remove(); $('login').style.display = 'none';
+  $('pages').remove(); $('zoom').remove(); $('login').style.display = 'none';
   $('warn').style.display = 'block'; $('warn').innerHTML = '<h2>Akses dikunci</h2><p>Hubungi pengawas ujian.</p>';
 }
 
@@ -41,27 +41,33 @@ $('go').onclick = async () => {
   await fs();
   $('login').style.display = 'none';
   const f = await fetch('/api/soal', { headers: hdr() });
-  if (!f.ok) { if (f.status === 403) return lock(); $('login').style.display = 'block'; return $('err').textContent = 'Soal belum tersedia. Hubungi pengawas.'; }
+  if (!f.ok) { if (f.status === 403) return lock(); $('login').style.display = 'block'; return $('err').textContent = 'Soal belum tersedia (' + f.status + '): ' + await f.text(); }
   await render(await f.arrayBuffer());
+  $('zoom').style.display = 'flex';
   armed = true;
 };
 
 async function render(buf) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise, s = devicePixelRatio || 1;
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise, s = Math.max(devicePixelRatio || 1, 2);
+  const jam = new Date().toLocaleTimeString('id-ID');
   for (let i = 1; i <= pdf.numPages; i++) {
     const pg = await pdf.getPage(i), w = Math.min(innerWidth - 16, 900), v0 = pg.getViewport({ scale: 1 });
     const v = pg.getViewport({ scale: w / v0.width * s });
-    const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; c.style.width = w + 'px';
+    const c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
+    c.dataset.w = w; c.style.width = (w * z) + 'px';
     const x = c.getContext('2d'); await pg.render({ canvasContext: x, viewport: v }).promise;
-    // watermark dibakar ke piksel canvas: identitas peserta tampak di setiap foto/screenshot
-    x.globalAlpha = .14; x.fillStyle = '#000'; x.font = (15 * s) + 'px sans-serif';
+    // watermark dibakar ke piksel canvas: identitas + jam tampak di setiap foto/screenshot
+    x.globalAlpha = .25; x.fillStyle = '#000'; x.font = (15 * s / 2) * 2 + 'px sans-serif';
     x.translate(c.width / 2, c.height / 2); x.rotate(-.5);
-    const R = c.width + c.height;
-    for (let a = -R; a < R; a += 260 * s) for (let b = -R; b < R; b += 110 * s) x.fillText(nim + ' ' + nama, a, b);
+    const R = c.width + c.height, t = nim + ' ' + nama + ' ' + jam;
+    for (let a = -R; a < R; a += 380 * s / 2) for (let b = -R; b < R; b += 110 * s / 2) x.fillText(t, a, b);
     $('pages').appendChild(c);
   }
 }
+
+const setZoom = d => { z = Math.min(3, Math.max(.5, z + d)); document.querySelectorAll('#pages canvas').forEach(c => c.style.width = (c.dataset.w * z) + 'px'); };
+$('zp').onclick = () => setZoom(.25); $('zm').onclick = () => setZoom(-.25);
 
 async function flag(jenis) {
   if (!armed || Date.now() - last < 2000) return; last = Date.now();
@@ -79,6 +85,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 ['copy', 'cut', 'dragstart'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 document.addEventListener('keydown', e => {
   if (e.key === 'PrintScreen') { try { navigator.clipboard.writeText(''); } catch (x) {} flag('printscreen'); }
+  if (e.metaKey && e.shiftKey) flag('snip');
   if ((e.ctrlKey || e.metaKey) && 'pscu'.includes(e.key.toLowerCase())) e.preventDefault();
 });
 </script></html>
