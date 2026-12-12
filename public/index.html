@@ -31,6 +31,12 @@ function lock() {
 }
 
 $('go').onclick = async () => {
+  if ($('go').disabled) return;
+  $('go').disabled = true;
+  try { await start(); } finally { if (!armed) $('go').disabled = false; }
+};
+
+async function start() {
   $('err').textContent = '';
   const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nim: $('nim').value.trim() }) });
@@ -45,23 +51,26 @@ $('go').onclick = async () => {
   await render(await f.arrayBuffer());
   $('zoom').style.display = 'flex';
   armed = true;
-};
+}
 
 async function render(buf) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   const pdf = await pdfjsLib.getDocument({ data: buf }).promise, s = Math.max(devicePixelRatio || 1, 2);
   const jam = new Date().toLocaleTimeString('id-ID');
+  $('pages').textContent = '';
   for (let i = 1; i <= pdf.numPages; i++) {
     const pg = await pdf.getPage(i), w = Math.min(innerWidth - 16, 900), v0 = pg.getViewport({ scale: 1 });
     const v = pg.getViewport({ scale: w / v0.width * s });
     const c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
     c.dataset.w = w; c.style.width = (w * z) + 'px';
     const x = c.getContext('2d'); await pg.render({ canvasContext: x, viewport: v }).promise;
-    // watermark dibakar ke piksel canvas: identitas + jam tampak di setiap foto/screenshot
-    x.globalAlpha = .25; x.fillStyle = '#000'; x.font = (15 * s / 2) * 2 + 'px sans-serif';
+    // watermark dibakar ke piksel canvas; jarak dihitung dari lebar teks agar tidak menumpuk
+    x.globalAlpha = .25; x.fillStyle = '#000'; x.font = (14 * s) + 'px sans-serif';
     x.translate(c.width / 2, c.height / 2); x.rotate(-.5);
     const R = c.width + c.height, t = nim + ' ' + nama + ' ' + jam;
-    for (let a = -R; a < R; a += 380 * s / 2) for (let b = -R; b < R; b += 110 * s / 2) x.fillText(t, a, b);
+    const gx = x.measureText(t).width + 60 * s, gy = 90 * s;
+    let r = 0;
+    for (let b = -R; b < R; b += gy, r++) for (let a = -R + (r % 2) * gx / 2; a < R; a += gx) x.fillText(t, a, b);
     $('pages').appendChild(c);
   }
 }
