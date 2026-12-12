@@ -6,7 +6,7 @@
 let pw = '';
 async function load() {
   const r = await fetch('/api/admin', { headers: { 'x-admin': pw } });
-if (!r.ok) return document.getElementById('sum').textContent = 'Gagal (kode ' + r.status + ')';
+if (!r.ok) return document.getElementById('sum').textContent = r.status + ' ' + await r.text();
   const { peserta } = await r.json(), t = document.getElementById('t'); t.textContent = '';
   document.getElementById('sum').textContent = peserta.length + ' peserta, ' + peserta.filter(p => p.terkunci).length + ' terkunci';
   for (const p of peserta) {
