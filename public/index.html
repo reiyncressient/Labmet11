@@ -3,7 +3,10 @@
 body{margin:0;font:16px system-ui;background:#222;color:#eee;user-select:none;-webkit-user-select:none}
 #login{max-width:340px;margin:15vh auto;padding:24px;background:#333;border-radius:10px}
 input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-size:16px}
+#pages{width:max-content;min-width:100%}
 #pages canvas{display:block;margin:8px auto;background:#fff}
+#zoom{position:fixed;right:12px;bottom:12px;display:flex;gap:6px;z-index:5}
+#zoom button{width:48px;margin:0}
 #warn{display:none;position:fixed;inset:0;background:#900;z-index:9;text-align:center;padding:30vh 20px 0;box-sizing:border-box}
 #warn button{max-width:260px}
 @media print{body{display:none}}
@@ -13,6 +16,7 @@ input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-siz
 <button id="go">Mulai ujian</button><div id="err" style="color:#f88"></div>
 <small>Selama ujian, jangan keluar dari halaman ini. Setiap keluar tercatat dan akan mengunci akses.</small></div>
 <div id="pages"></div>
+  <div id="zoom" style="display:none"><button id="zm">−</button><button id="zp">+</button></div>
 <div id="warn"><div><h2>Pelanggaran tercatat</h2><p>Anda meninggalkan halaman ujian (<span id="n"></span>).<br>Pada batas tertentu akses Anda dikunci.</p><button id="back">Kembali ke soal</button></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
