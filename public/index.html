@@ -65,7 +65,7 @@ async function render(buf) {
     c.dataset.w = w; c.style.width = (w * z) + 'px';
     const x = c.getContext('2d'); await pg.render({ canvasContext: x, viewport: v }).promise;
     // watermark dibakar ke piksel canvas; jarak dihitung dari lebar teks agar tidak menumpuk
-    x.globalAlpha = .25; x.fillStyle = '#000'; x.font = (14 * s) + 'px sans-serif';
+    x.globalAlpha = .10; x.fillStyle = '#000'; x.font = (12 * s) + 'px sans-serif';
     x.translate(c.width / 2, c.height / 2); x.rotate(-.5);
     const R = c.width + c.height, t = nim + ' ' + nama + ' ' + jam;
     const gx = x.measureText(t).width + 60 * s, gy = 90 * s;
@@ -97,4 +97,6 @@ document.addEventListener('keydown', e => {
   if (e.metaKey && e.shiftKey) flag('snip');
   if ((e.ctrlKey || e.metaKey) && 'pscu'.includes(e.key.toLowerCase())) e.preventDefault();
 });
+// cadangan: cek fokus tiap 0,7 detik, menangkap kasus ketika event blur tidak terkirim
+setInterval(() => { if (armed && !document.hasFocus()) flag('fokus_hilang'); }, 700);
 </script></html>
