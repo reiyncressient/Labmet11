@@ -1,0 +1,80 @@
+<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ResponsiGuard</title>
+<style>
+body{margin:0;font:16px system-ui;background:#222;color:#eee;user-select:none;-webkit-user-select:none}
+#login{max-width:340px;margin:15vh auto;padding:24px;background:#333;border-radius:10px}
+input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-size:16px}
+#pages canvas{display:block;margin:8px auto;background:#fff}
+#warn{display:none;position:fixed;inset:0;background:#900;z-index:9;text-align:center;padding:30vh 20px 0;box-sizing:border-box}
+#warn button{max-width:260px}
+@media print{body{display:none}}
+</style>
+<div id="login"><h2>Responsi Praktikum</h2>
+<input id="nim" placeholder="Masukkan NIM" inputmode="numeric">
+<button id="go">Mulai ujian</button><div id="err" style="color:#f88"></div>
+<small>Selama ujian, jangan keluar dari halaman ini. Setiap keluar tercatat dan akan mengunci akses.</small></div>
+<div id="pages"></div>
+<div id="warn"><div><h2>Pelanggaran tercatat</h2><p>Anda meninggalkan halaman ujian (<span id="n"></span>).<br>Pada batas tertentu akses Anda dikunci.</p><button id="back">Kembali ke soal</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let tok, nim, nama, armed = false, last = 0;
+const hdr = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok });
+const fs = async () => { try { await document.documentElement.requestFullscreen(); } catch (e) {} };
+
+function lock() {
+  $('pages').remove(); $('login').style.display = 'none';
+  $('warn').style.display = 'block'; $('warn').innerHTML = '<h2>Akses dikunci</h2><p>Hubungi pengawas ujian.</p>';
+}
+
+$('go').onclick = async () => {
+  $('err').textContent = '';
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nim: $('nim').value.trim() }) });
+  const d = await r.json();
+  if (!r.ok) return $('err').textContent = d.error;
+  tok = d.token; nim = d.nim; nama = d.nama;
+  if (d.terkunci) return lock();
+  await fs();
+  $('login').style.display = 'none';
+  const f = await fetch('/api/soal', { headers: hdr() });
+  if (!f.ok) { if (f.status === 403) return lock(); $('login').style.display = 'block'; return $('err').textContent = 'Soal belum tersedia. Hubungi pengawas.'; }
+  await render(await f.arrayBuffer());
+  armed = true;
+};
+
+async function render(buf) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise, s = devicePixelRatio || 1;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pg = await pdf.getPage(i), w = Math.min(innerWidth - 16, 900), v0 = pg.getViewport({ scale: 1 });
+    const v = pg.getViewport({ scale: w / v0.width * s });
+    const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; c.style.width = w + 'px';
+    const x = c.getContext('2d'); await pg.render({ canvasContext: x, viewport: v }).promise;
+    // watermark dibakar ke piksel canvas: identitas peserta tampak di setiap foto/screenshot
+    x.globalAlpha = .14; x.fillStyle = '#000'; x.font = (15 * s) + 'px sans-serif';
+    x.translate(c.width / 2, c.height / 2); x.rotate(-.5);
+    const R = c.width + c.height;
+    for (let a = -R; a < R; a += 260 * s) for (let b = -R; b < R; b += 110 * s) x.fillText(nim + ' ' + nama, a, b);
+    $('pages').appendChild(c);
+  }
+}
+
+async function flag(jenis) {
+  if (!armed || Date.now() - last < 2000) return; last = Date.now();
+  $('pages').style.visibility = 'hidden';
+  let d; try { d = await (await fetch('/api/event', { method: 'POST', headers: hdr(), body: JSON.stringify({ jenis }) })).json(); } catch (e) { d = {}; }
+  if (d.terkunci) return lock();
+  $('n').textContent = (d.jumlah || '?') + ' dari ' + (d.batas || '?'); $('warn').style.display = 'block';
+}
+$('back').onclick = async () => { await fs(); $('warn').style.display = 'none'; $('pages').style.visibility = 'visible'; };
+
+document.addEventListener('visibilitychange', () => document.hidden && flag('tab_keluar'));
+addEventListener('blur', () => flag('jendela_blur'));
+document.addEventListener('fullscreenchange', () => !document.fullscreenElement && flag('keluar_fullscreen'));
+document.addEventListener('contextmenu', e => e.preventDefault());
+['copy', 'cut', 'dragstart'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+document.addEventListener('keydown', e => {
+  if (e.key === 'PrintScreen') { try { navigator.clipboard.writeText(''); } catch (x) {} flag('printscreen'); }
+  if ((e.ctrlKey || e.metaKey) && 'pscu'.includes(e.key.toLowerCase())) e.preventDefault();
+});
+</script></html>
