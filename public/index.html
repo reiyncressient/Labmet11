@@ -1,10 +1,10 @@
-<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ResponsiGuard</title>
+<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>ResponsiGuard</title>
 <style>
 body{margin:0;font:16px system-ui;background:#222;color:#eee;user-select:none;-webkit-user-select:none}
 #login{max-width:340px;margin:15vh auto;padding:24px;background:#333;border-radius:10px}
 input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-size:16px}
-#pages{width:max-content;min-width:100%}
-#pages canvas{display:block;margin:8px auto;background:#fff}
+#pages{width:max-content;min-width:100%;touch-action:pan-x pan-y}
+.pg{margin:8px auto;background:#fff;overflow:hidden}
 #zoom{position:fixed;right:12px;bottom:12px;display:flex;gap:6px;z-index:5}
 #zoom button{width:48px;margin:0}
 #warn{display:none;position:fixed;inset:0;background:#900;z-index:9;text-align:center;padding:30vh 20px 0;box-sizing:border-box}
@@ -21,11 +21,12 @@ input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-siz
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let tok, nim, nama, armed = false, last = 0, z = 1;
+let tok, nim, nama, armed = false, last = 0, z = 1, pdfDoc = null, pgs = [], io = null, base = 600, jam = '', zt = 0;
 const hdr = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok });
 const fs = async () => { try { await document.documentElement.requestFullscreen(); } catch (e) {} };
 
 function lock() {
+  armed = false; pdfDoc = null; if (io) io.disconnect();
   $('pages').remove(); $('zoom').remove(); $('login').style.display = 'none';
   $('warn').style.display = 'block'; $('warn').innerHTML = '<h2>Akses dikunci</h2><p>Hubungi pengawas ujian.</p>';
 }
@@ -53,30 +54,71 @@ async function start() {
   armed = true;
 }
 
+// Halaman dibuat sebagai kerangka berukuran pasti; kanvas hanya digambar untuk halaman yang
+// terlihat dan digambar ulang pada resolusi sesuai zoom, sehingga tetap tajam dan hemat memori.
 async function render(buf) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise, s = Math.max(devicePixelRatio || 1, 2);
-  const jam = new Date().toLocaleTimeString('id-ID');
-  $('pages').textContent = '';
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const pg = await pdf.getPage(i), w = Math.min(innerWidth - 16, 900), v0 = pg.getViewport({ scale: 1 });
-    const v = pg.getViewport({ scale: w / v0.width * s });
-    const c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
-    c.dataset.w = w; c.style.width = (w * z) + 'px';
-    const x = c.getContext('2d'); await pg.render({ canvasContext: x, viewport: v }).promise;
-    // watermark dibakar ke piksel canvas; jarak dihitung dari lebar teks agar tidak menumpuk
-    x.globalAlpha = .10; x.fillStyle = '#000'; x.font = (12 * s) + 'px sans-serif';
-    x.translate(c.width / 2, c.height / 2); x.rotate(-.5);
-    const R = c.width + c.height, t = nim + ' ' + nama + ' ' + jam;
-    const gx = x.measureText(t).width + 60 * s, gy = 90 * s;
-    let r = 0;
-    for (let b = -R; b < R; b += gy, r++) for (let a = -R + (r % 2) * gx / 2; a < R; a += gx) x.fillText(t, a, b);
-    $('pages').appendChild(c);
+  pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+  jam = new Date().toLocaleTimeString('id-ID');
+  base = Math.min(innerWidth - 16, 900); pgs = []; $('pages').textContent = '';
+  for (let i = 1; i <= pdfDoc.numPages; i++) {
+    const v0 = (await pdfDoc.getPage(i)).getViewport({ scale: 1 });
+    const d = document.createElement('div'); d.className = 'pg'; d.dataset.n = i; d.dataset.r = v0.height / v0.width;
+    $('pages').appendChild(d); pgs.push(d);
   }
+  layout();
 }
 
-const setZoom = d => { z = Math.min(3, Math.max(.5, z + d)); document.querySelectorAll('#pages canvas').forEach(c => c.style.width = (c.dataset.w * z) + 'px'); };
-$('zp').onclick = () => setZoom(.25); $('zm').onclick = () => setZoom(-.25);
+function sizeAll() { pgs.forEach(d => { d.style.width = base * z + 'px'; d.style.height = base * z * d.dataset.r + 'px'; }); }
+function layout() {
+  if (!pdfDoc) return;
+  if (io) io.disconnect();
+  io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? draw(e.target) : drop(e.target)), { rootMargin: '100% 0px' });
+  sizeAll(); pgs.forEach(d => { drop(d); io.observe(d); });
+}
+function drop(d) { d._tk = null; d.textContent = ''; }
+
+async function draw(d) {
+  if (!pdfDoc || d.firstChild) return;
+  const tk = d._tk = {}, doc = pdfDoc;
+  const pg = await doc.getPage(+d.dataset.n), v0 = pg.getViewport({ scale: 1 });
+  let k = base * z / v0.width * Math.max(devicePixelRatio || 1, 1.5);
+  const a = v0.width * v0.height * k * k; if (a > 6e6) k *= Math.sqrt(6e6 / a);
+  const v = pg.getViewport({ scale: k });
+  const c = document.createElement('canvas'); c.width = Math.floor(v.width); c.height = Math.floor(v.height);
+  c.style.cssText = 'width:100%;height:100%;display:block';
+  const x = c.getContext('2d'); await pg.render({ canvasContext: x, viewport: v }).promise;
+  if (d._tk !== tk || pdfDoc !== doc) return;
+  // watermark dibakar ke piksel; ukuran mengikuti lebar halaman, jarak dari lebar teks agar tidak menumpuk
+  const u = c.width / base;
+  x.globalAlpha = .10; x.fillStyle = '#000'; x.font = (12 * u) + 'px sans-serif';
+  x.translate(c.width / 2, c.height / 2); x.rotate(-.5);
+  const R = c.width + c.height, t = nim + ' ' + nama + ' ' + jam;
+  const gx = x.measureText(t).width + 60 * u, gy = 90 * u; let r = 0;
+  for (let b = -R; b < R; b += gy, r++) for (let a2 = -R + (r % 2) * gx / 2; a2 < R; a2 += gx) x.fillText(t, a2, b);
+  d.appendChild(c);
+}
+
+function setZoomTo(v) {
+  const old = z; z = Math.min(3, Math.max(.5, v)); if (z === old || !pdfDoc) return;
+  const q = z / old; sizeAll();
+  scrollTo((scrollX + innerWidth / 2) * q - innerWidth / 2, (scrollY + innerHeight / 2) * q - innerHeight / 2);
+  clearTimeout(zt); zt = setTimeout(layout, 150);
+}
+$('zp').onclick = () => setZoomTo(z + .25); $('zm').onclick = () => setZoomTo(z - .25);
+
+// cubit dua jari memakai zoom sendiri (zoom bawaan browser dimatikan karena hanya memperbesar gambar yang sudah jadi)
+let pd = 0, pz = 1;
+const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+document.addEventListener('touchstart', e => { if (e.touches.length === 2) { pd = dist(e.touches); pz = z; } }, { passive: true });
+document.addEventListener('touchmove', e => { if (pd && e.touches.length === 2) setZoomTo(pz * dist(e.touches) / pd); }, { passive: true });
+document.addEventListener('touchend', e => { if (e.touches.length < 2) pd = 0; }, { passive: true });
+
+let lw = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === lw || !pdfDoc) return; lw = innerWidth;
+  base = Math.min(innerWidth - 16, 900); sizeAll(); clearTimeout(zt); zt = setTimeout(layout, 200);
+});
 
 async function flag(jenis) {
   if (!armed || Date.now() - last < 2000) return; last = Date.now();
