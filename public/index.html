@@ -25,10 +25,10 @@ let tok, nim, nama, armed = false, last = 0, z = 1, pdfDoc = null, pgs = [], io 
 const hdr = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok });
 const fs = async () => { try { await document.documentElement.requestFullscreen(); } catch (e) {} };
 
-function lock() {
+function lock(msg) {
   armed = false; pdfDoc = null; if (io) io.disconnect();
   $('pages').remove(); $('zoom').remove(); $('login').style.display = 'none';
-  $('warn').style.display = 'block'; $('warn').innerHTML = '<h2>Akses dikunci</h2><p>Hubungi pengawas ujian.</p>';
+  $('warn').style.display = 'block'; $('warn').innerHTML = '<h2>Akses dikunci</h2><p>' + (msg || 'Hubungi pengawas ujian.') + '</p>';
 }
 
 $('go').onclick = async () => {
@@ -45,6 +45,8 @@ async function start() {
   if (!r.ok) return $('err').textContent = d.error;
   tok = d.token; nim = d.nim; nama = d.nama;
   if (d.terkunci) return lock();
+  let pend = null; try { pend = localStorage.getItem('rg_' + nim); } catch (e) {}
+  if (pend) { try { const e = await (await post(pend)).json(); store('rg_' + nim, null); if (e.terkunci) return lock(); } catch (x) {} }
   await fs();
   $('login').style.display = 'none';
   const f = await fetch('/api/soal', { headers: hdr() });
@@ -120,12 +122,22 @@ addEventListener('resize', () => {
   base = Math.min(innerWidth - 16, 900); sizeAll(); clearTimeout(zt); zt = setTimeout(layout, 200);
 });
 
+const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+const post = jenis => fetch('/api/event', { method: 'POST', headers: hdr(), body: JSON.stringify({ jenis }) });
+function retry(jenis) {
+  const t = setInterval(async () => {
+    try { const r = await post(jenis); if (r.ok) { clearInterval(t); store('rg_' + nim, null); } } catch (e) {}
+  }, 5000);
+}
 async function flag(jenis) {
   if (!armed || Date.now() - last < 2000) return; last = Date.now();
   $('pages').style.visibility = 'hidden';
-  let d; try { d = await (await fetch('/api/event', { method: 'POST', headers: hdr(), body: JSON.stringify({ jenis }) })).json(); } catch (e) { d = {}; }
+  store('rg_' + nim, jenis);
+  let d = null; try { const r = await post(jenis); if (r.ok) d = await r.json(); } catch (e) {}
+  if (!d || d.jumlah == null) { retry(jenis); return lock('Koneksi internet terputus saat ujian. Hubungi pengawas ujian.'); }
+  store('rg_' + nim, null);
   if (d.terkunci) return lock();
-  $('n').textContent = (d.jumlah || '?') + ' dari ' + (d.batas || '?'); $('warn').style.display = 'block';
+  $('n').textContent = d.jumlah + ' dari ' + d.batas; $('warn').style.display = 'block';
 }
 $('back').onclick = async () => { await fs(); $('warn').style.display = 'none'; $('pages').style.visibility = 'visible'; };
 
