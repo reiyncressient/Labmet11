@@ -1,0 +1,201 @@
+<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>ResponsiGuard</title>
+<style>
+body{margin:0;font:16px system-ui;background:#222;color:#eee;user-select:none;-webkit-user-select:none}
+#login{max-width:340px;margin:15vh auto;padding:24px;background:#333;border-radius:10px}
+input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;font-size:16px}
+#pages{width:max-content;min-width:100%;touch-action:pan-x pan-y}
+.pg{margin:8px auto;background:#fff;overflow:hidden}
+#zoom{position:fixed;right:12px;bottom:12px;display:flex;gap:6px;z-index:5}
+#zoom button{width:48px;margin:0}
+#warn{display:none;position:fixed;inset:0;background:#900;z-index:9;text-align:center;padding:30vh 20px 0;box-sizing:border-box}
+#warn button{max-width:260px}
+#mode{background:#fc0;color:#000;text-align:center;font-weight:700;padding:6px}
+#fin{text-align:center;padding:24px 16px 96px}
+#fin button{width:auto;padding:10px 20px;background:#444;color:#eee;border:1px solid #666;border-radius:6px}
+@media print{body{display:none}}
+</style>
+<div id="login"><h2>Responsi Praktikum</h2>
+<input id="nim" placeholder="Masukkan NIM" inputmode="numeric">
+<button id="go">Mulai ujian</button><div id="err" style="color:#f88"></div>
+<small>Selama ujian, jangan keluar dari halaman ini. Setiap keluar tercatat dan akan mengunci akses.</small></div>
+<div id="mode" style="display:none"></div>
+<div id="pages"></div>
+<div id="fin" style="display:none"><button id="fb">Selesai ujian</button></div>
+<div id="zoom" style="display:none"><button id="zm">−</button><button id="zp">+</button></div>
+<div id="warn"><div><h2>Pelanggaran tercatat</h2><p>Anda meninggalkan halaman ujian (<span id="n"></span>).<br>Pada batas tertentu akses Anda dikunci.</p><button id="back">Kembali ke soal</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let tok, nim, nama, armed = false, last = 0, z = 1, pdfDoc = null, pgs = [], io = null, base = 600, jam = '', zt = 0;
+let curMode = '', reloading = false, ft = 0, holding = false;
+const hdr = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok });
+const fs = async () => { try { await document.documentElement.requestFullscreen(); } catch (e) {} };
+const dev = (() => { try { let v = localStorage.getItem('rg_dev'); if (!v) { v = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now(); localStorage.setItem('rg_dev', v); } return v; } catch (e) { return ''; } })();
+
+function lock(msg) {
+  armed = false; pdfDoc = null; if (io) io.disconnect();
+  $('pages').remove(); $('zoom').remove(); $('fin').remove(); $('mode').style.display = 'none'; $('login').style.display = 'none';
+  $('warn').style.display = 'block'; $('warn').innerHTML = '<h2>Akses dikunci</h2><p>' + (msg || 'Hubungi pengawas ujian.') + '</p>';
+}
+
+$('go').onclick = async () => {
+  if ($('go').disabled) return;
+  $('go').disabled = true;
+  try { await start(); } finally { if (!armed) $('go').disabled = false; }
+};
+
+async function start() {
+  $('err').textContent = '';
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nim: $('nim').value.trim(), dev }) });
+  const d = await r.json();
+  if (!r.ok) return $('err').textContent = d.error;
+  tok = d.token; nim = d.nim; nama = d.nama;
+  if (d.terkunci) return lock();
+  let pend = null; try { pend = localStorage.getItem('rg_' + nim); } catch (e) {}
+  if (pend) { try { const e = await (await post(pend, 'tertunda: internet putus saat ujian')).json(); store('rg_' + nim, null); if (e.terkunci) return lock(); } catch (x) {} }
+  await fs();
+  $('login').style.display = 'none';
+  const f = await fetch('/api/soal', { headers: hdr() });
+  if (!f.ok) { if (f.status === 403) return lock(); $('login').style.display = 'block'; return $('err').textContent = 'Soal belum tersedia (' + f.status + '): ' + await f.text(); }
+  curMode = f.headers.get('x-mode') || ''; showMode();
+  await render(await f.arrayBuffer());
+  $('zoom').style.display = 'flex'; $('fin').style.display = 'block';
+  armed = true; warm();
+}
+
+// Halaman dibuat sebagai kerangka berukuran pasti; kanvas hanya digambar untuk halaman yang
+// terlihat dan digambar ulang pada resolusi sesuai zoom, sehingga tetap tajam dan hemat memori.
+async function render(buf) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+  jam = new Date().toLocaleTimeString('id-ID');
+  base = Math.min(innerWidth - 16, 900); pgs = []; $('pages').textContent = '';
+  for (let i = 1; i <= pdfDoc.numPages; i++) {
+    const v0 = (await pdfDoc.getPage(i)).getViewport({ scale: 1 });
+    const d = document.createElement('div'); d.className = 'pg'; d.dataset.n = i; d.dataset.r = v0.height / v0.width;
+    $('pages').appendChild(d); pgs.push(d);
+  }
+  layout();
+}
+
+function sizeAll() { pgs.forEach(d => { d.style.width = base * z + 'px'; d.style.height = base * z * d.dataset.r + 'px'; }); }
+function layout() {
+  if (!pdfDoc) return;
+  if (io) io.disconnect();
+  io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? draw(e.target) : drop(e.target)), { rootMargin: '100% 0px' });
+  sizeAll(); pgs.forEach(d => { drop(d); io.observe(d); });
+}
+function drop(d) { d._tk = null; d.textContent = ''; }
+
+async function draw(d) {
+  if (!pdfDoc || d.firstChild) return;
+  const tk = d._tk = {}, doc = pdfDoc;
+  const pg = await doc.getPage(+d.dataset.n), v0 = pg.getViewport({ scale: 1 });
+  let k = base * z / v0.width * Math.max(devicePixelRatio || 1, 1.5);
+  const a = v0.width * v0.height * k * k; if (a > 6e6) k *= Math.sqrt(6e6 / a);
+  const v = pg.getViewport({ scale: k });
+  const c = document.createElement('canvas'); c.width = Math.floor(v.width); c.height = Math.floor(v.height);
+  c.style.cssText = 'width:100%;height:100%;display:block';
+  const x = c.getContext('2d'); await pg.render({ canvasContext: x, viewport: v }).promise;
+  if (d._tk !== tk || pdfDoc !== doc) return;
+  // watermark dibakar ke piksel; ukuran mengikuti lebar halaman, jarak dari lebar teks agar tidak menumpuk
+  const u = c.width / base;
+  x.globalAlpha = .10; x.fillStyle = '#000'; x.font = (12 * u) + 'px sans-serif';
+  x.translate(c.width / 2, c.height / 2); x.rotate(-.5);
+  const R = c.width + c.height, t = nim + ' ' + nama + ' ' + jam;
+  const gx = x.measureText(t).width + 60 * u, gy = 90 * u; let r = 0;
+  for (let b = -R; b < R; b += gy, r++) for (let a2 = -R + (r % 2) * gx / 2; a2 < R; a2 += gx) x.fillText(t, a2, b);
+  d.appendChild(c);
+}
+
+function setZoomTo(v) {
+  const old = z; z = Math.min(3, Math.max(.5, v)); if (z === old || !pdfDoc) return;
+  const q = z / old; sizeAll();
+  scrollTo((scrollX + innerWidth / 2) * q - innerWidth / 2, (scrollY + innerHeight / 2) * q - innerHeight / 2);
+  clearTimeout(zt); zt = setTimeout(layout, 150);
+}
+$('zp').onclick = () => setZoomTo(z + .25); $('zm').onclick = () => setZoomTo(z - .25);
+
+// cubit dua jari memakai zoom sendiri (zoom bawaan browser dimatikan karena hanya memperbesar gambar yang sudah jadi)
+let pd = 0, pz = 1;
+const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+document.addEventListener('touchstart', e => { if (e.touches.length === 2) { pd = dist(e.touches); pz = z; } }, { passive: true });
+document.addEventListener('touchmove', e => { if (pd && e.touches.length === 2) setZoomTo(pz * dist(e.touches) / pd); }, { passive: true });
+document.addEventListener('touchend', e => { if (e.touches.length < 2) pd = 0; }, { passive: true });
+
+let lw = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === lw || !pdfDoc) return; lw = innerWidth;
+  base = Math.min(innerWidth - 16, 900); sizeAll(); clearTimeout(zt); zt = setTimeout(layout, 200);
+});
+
+const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+const info = () => (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'HP/tablet' : 'laptop/PC') + ', layar ' + document.visibilityState + ', fullscreen ' + (document.fullscreenElement ? 'ya' : 'tidak');
+const post = (jenis, detail) => { const c = new AbortController(); setTimeout(() => c.abort(), 8000); return fetch('/api/event', { method: 'POST', headers: hdr(), signal: c.signal, body: JSON.stringify({ jenis, detail: detail || info() }) }); };
+function retry(jenis, detail) {
+  const t = setInterval(async () => {
+    try { const r = await post(jenis, detail + ' (dilaporkan ulang)'); if (r.ok) store('rg_' + nim, null); if (r.ok || r.status === 401) clearInterval(t); } catch (e) {}
+  }, 5000);
+}
+async function flag(jenis) {
+  if (!armed || holding || Date.now() - last < 2000) return; holding = true; last = Date.now();
+  $('pages').style.visibility = 'hidden';
+  $('n').textContent = 'mencatat...'; $('back').style.display = 'none'; $('warn').style.display = 'block';
+  store('rg_' + nim, jenis);
+  const detail = info();
+  let d = null;
+  try {
+    const r = await post(jenis, detail);
+    if (r.status === 401) return lock('Sesi tidak berlaku. Silakan login ulang atau hubungi pengawas.');
+    if (r.ok) d = await r.json();
+  } catch (e) {}
+  if (!d || d.jumlah == null) { retry(jenis, detail); return lock('Koneksi internet terputus saat ujian. Hubungi pengawas ujian.'); }
+  store('rg_' + nim, null);
+  if (d.selesai) return lock('Ujian telah selesai. Terima kasih.');
+  if (d.terkunci) return lock();
+  $('n').textContent = d.jumlah + ' dari ' + d.batas; $('back').style.display = ''; $('warn').style.display = 'block';
+}
+$('back').onclick = async () => { await fs(); last = Date.now(); holding = false; $('warn').style.display = 'none'; $('pages').style.visibility = 'visible'; };
+
+document.addEventListener('visibilitychange', () => document.hidden && flag('tab_keluar'));
+addEventListener('blur', () => flag('jendela_blur'));
+document.addEventListener('fullscreenchange', () => !document.fullscreenElement && flag('keluar_fullscreen'));
+document.addEventListener('contextmenu', e => e.preventDefault());
+['copy', 'cut', 'dragstart'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+document.addEventListener('keydown', e => {
+  if (e.key === 'PrintScreen') { try { navigator.clipboard.writeText(''); } catch (x) {} flag('printscreen'); }
+  if (e.metaKey && e.shiftKey) flag('snip');
+  if ((e.ctrlKey || e.metaKey) && 'pscu'.includes(e.key.toLowerCase())) e.preventDefault();
+});
+// cadangan: cek fokus tiap 0,7 detik, menangkap kasus ketika event blur tidak terkirim
+setInterval(() => { if (armed && !document.hasFocus()) flag('fokus_hilang'); }, 700);
+function showMode() { $('mode').textContent = 'SOAL CONTOH (TRIAL) - bukan soal ujian'; $('mode').style.display = curMode === 'dummy' ? 'block' : 'none'; }
+async function reloadSoal() {
+  reloading = true;
+  try {
+    const f = await fetch('/api/soal', { headers: hdr() });
+    if (f.status === 403) return lock();
+    if (f.ok) { curMode = f.headers.get('x-mode') || ''; showMode(); await render(await f.arrayBuffer()); }
+  } catch (e) {} finally { reloading = false; }
+}
+// tombol selesai: ketuk dua kali (tanpa dialog bawaan browser, karena dialog bisa terbaca sebagai pelanggaran)
+$('fb').onclick = async () => {
+  if (!ft) { $('fb').textContent = 'Ketuk lagi untuk konfirmasi selesai'; ft = setTimeout(() => { ft = 0; $('fb').textContent = 'Selesai ujian'; }, 5000); return; }
+  clearTimeout(ft); ft = 0; $('fb').disabled = true;
+  try { const r = await fetch('/api/selesai', { method: 'POST', headers: hdr() }); if (r.ok) return lock('Ujian telah selesai. Terima kasih.'); } catch (e) {}
+  $('fb').disabled = false; $('fb').textContent = 'Gagal terkirim, ketuk lagi untuk mencoba';
+};
+// detak 10 detik: pengawas melihat status online, dan halaman ikut terkunci bila pengawas menekan Kunci/Selesai
+const warm = () => { if (armed) fetch('/api/event', { method: 'POST', headers: hdr(), body: JSON.stringify({ warm: 1 }) }).catch(() => {}); };
+setInterval(warm, 240000);
+setInterval(async () => {
+  if (!armed) return;
+  try {
+    const r = await fetch('/api/ping', { method: 'POST', headers: hdr() });
+    if (r.status === 401) return lock('Sesi tidak berlaku. Silakan login ulang atau hubungi pengawas.');
+    const d = await r.json();
+    if (d.status === 'selesai') lock('Ujian telah selesai. Terima kasih.'); else if (d.status === 'terkunci') lock(); else if (d.mode && curMode && d.mode !== curMode && !reloading) reloadSoal();
+  } catch (e) {}
+}, 10000);
+</script></html>
