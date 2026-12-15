@@ -1,0 +1,71 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin ResponsiGuard</title>
+<style>
+body{font:14px system-ui;margin:16px}
+td,th{border-bottom:1px solid #ccc;padding:6px;text-align:left;vertical-align:top}
+button{margin:2px;padding:5px 9px;cursor:pointer}
+.k{background:#fdd}.s{background:#e8e8e8;color:#666}
+.o{color:#0a0;font-weight:600}.t{color:#c60;font-weight:600}.b{color:#888}
+.bar{margin:10px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.g{background:#c00;color:#fff;border:0;border-radius:4px}
+small{display:block;color:#444}
+dt{font-weight:600;margin-top:6px}dd{margin:0 0 0 12px;color:#444}
+</style>
+<div class="bar"><input id="pw" type="password" placeholder="Password admin"><button id="go">Masuk</button><b id="sum"></b></div>
+<div class="bar">
+<button class="g" id="rst">Reset pelanggaran semua → 0</button>
+<button id="bka">Buka kunci semua</button>
+<button class="g" id="sls">Selesaikan ujian semua</button>
+<label><input type="checkbox" id="arsip"> tampilkan arsip</label>
+</div>
+<table id="t"></table>
+<h3>Arti jenis pelanggaran</h3><dl id="leg"></dl>
+<script>
+const $ = id => document.getElementById(id);
+let pw = '', timer;
+const J = {
+  tab_keluar: ['Pindah tab/aplikasi', 'Layar tidak lagi menampilkan soal: membuka aplikasi atau tab lain, tombol Home/recent apps, layar dikunci atau mati, atau jendela di-minimize.'],
+  jendela_blur: ['Fokus jendela hilang (layar masih terlihat)', 'Panel notifikasi ditarik, notifikasi/pop-up chat diketuk atau dibalas, klik ke jendela lain, split-screen atau jendela melayang, atau menu/keyboard sistem terbuka.'],
+  fokus_hilang: ['Fokus hilang (terdeteksi cadangan)', 'Sama seperti fokus jendela hilang; tertangkap pengecekan tiap 0,7 detik karena event browser tidak terkirim.'],
+  keluar_fullscreen: ['Keluar layar penuh', 'Menekan Esc, tombol Back, swipe dari tepi layar, atau memutar layar sehingga fullscreen lepas.'],
+  printscreen: ['Tombol PrintScreen', 'Menekan tombol PrintScreen di keyboard.'],
+  snip: ['Shortcut screenshot (Win/Cmd+Shift)', 'Menekan Win+Shift+S atau Cmd+Shift+3/4/5.']
+};
+const api = b => fetch('/api/admin', { method: 'POST', headers: { 'x-admin': pw, 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+const wib = s => new Date(s).toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' });
+async function load() {
+  const r = await fetch('/api/admin', { headers: { 'x-admin': pw } });
+  if (!r.ok) return $('sum').textContent = r.status + ' ' + await r.text();
+  const { peserta, pel, now } = await r.json(), t = $('t'); t.textContent = '';
+  const h = t.insertRow(); ['NIM', 'Nama', 'Status', 'Pelanggaran', 'Aksi'].forEach(x => { const c = document.createElement('th'); c.textContent = x; h.appendChild(c); });
+  const cnt = { 'Online': 0, 'Terputus': 0, 'Belum login': 0, 'Terkunci': 0, 'Selesai': 0 };
+  for (const p of peserta) {
+    const age = p.last_seen ? now - Date.parse(p.last_seen) : null;
+    const [label, cls] = p.selesai ? ['Selesai', 's'] : p.terkunci ? ['Terkunci', 'k'] : age == null ? ['Belum login', 'b'] : age < 50000 ? ['Online', 'o'] : ['Terputus', 't'];
+    cnt[label]++;
+    const rows = pel.filter(v => v.nim === p.nim && ($('arsip').checked || !v.arsip));
+    const tr = t.insertRow(); if (cls === 'k' || cls === 's') tr.className = cls;
+    tr.insertCell().textContent = p.nim; tr.insertCell().textContent = p.nama;
+    const st = tr.insertCell(); st.textContent = label; st.className = cls;
+    const pc = tr.insertCell(), aktif = rows.filter(v => !v.arsip).length, arsip = rows.length - aktif;
+    pc.textContent = aktif + (arsip ? ' (+' + arsip + ' arsip)' : '');
+    rows.slice(0, 3).forEach(v => {
+      const d = document.createElement('small'), j = J[v.jenis] || [v.jenis, ''];
+      d.textContent = wib(v.waktu) + ' ' + j[0] + (v.detail ? ' [' + v.detail + ']' : '') + (v.arsip ? ' (arsip)' : '');
+      d.title = j[1]; pc.appendChild(d);
+    });
+    const ac = tr.insertCell();
+    const btn = (txt, fn) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = async () => { await fn(); load(); }; ac.appendChild(b); };
+    const terbuka = !(p.terkunci || p.selesai);
+    btn(terbuka ? 'Kunci' : 'Buka kunci', () => api({ aksi: terbuka ? 'kunci' : 'buka', nim: p.nim }));
+    if (!p.selesai) btn('Selesai ujian', async () => { if (confirm('Tandai ' + p.nama + ' selesai ujian? Akses dikunci dan pelanggarannya diarsipkan.')) await api({ aksi: 'selesai', nim: p.nim }); });
+  }
+  $('sum').textContent = peserta.length + ' peserta | ' + Object.entries(cnt).map(([k, v]) => k + ': ' + v).join(' | ');
+}
+const bulk = (id, aksi, msg) => { $(id).onclick = async () => { if (pw && confirm(msg)) { await api({ aksi }); load(); } }; };
+bulk('rst', 'reset_pelanggaran', 'Hapus PERMANEN semua log pelanggaran semua peserta?');
+bulk('bka', 'buka_semua', 'Buka kunci SEMUA peserta (dan batalkan status selesai)?');
+bulk('sls', 'selesai_semua', 'Selesaikan ujian SEMUA peserta? Semua akses dikunci dan pelanggaran diarsipkan.');
+$('arsip').onchange = load;
+$('go').onclick = () => { pw = $('pw').value; load(); clearInterval(timer); timer = setInterval(load, 10000); };
+for (const k in J) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k + ' — ' + J[k][0]; dd.textContent = J[k][1]; $('leg').append(dt, dd); }
+</script>
