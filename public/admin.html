@@ -1,14 +1,21 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin ResponsiGuard</title>
 <style>
-body{font:14px system-ui;margin:16px}
-td,th{border-bottom:1px solid #ccc;padding:6px;text-align:left;vertical-align:top}
+*{box-sizing:border-box}
+body{font:14px system-ui;margin:8px}
+table{width:100%;table-layout:fixed;border-collapse:collapse}
+th,td{border-bottom:1px solid #ccc;padding:4px 3px;text-align:left;vertical-align:top;overflow:hidden}
+th:nth-child(1){width:21%}th:nth-child(2){width:20%}th:nth-child(3){width:13%}th:nth-child(4){width:28%}th:nth-child(5){width:18%}
+.c{overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.w{white-space:normal;word-break:break-word}
 button{margin:2px;padding:5px 9px;cursor:pointer}
+td button{display:block;width:100%;margin:2px 0;padding:4px 2px}
 .k{background:#fdd}.s{background:#e8e8e8;color:#666}
 .o{color:#0a0;font-weight:600}.t{color:#c60;font-weight:600}.b{color:#888}
-.bar{margin:10px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bar{margin:8px 0;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .g{background:#c00;color:#fff;border:0;border-radius:4px}
 small{display:block;color:#444}
 dt{font-weight:600;margin-top:6px}dd{margin:0 0 0 12px;color:#444}
+@media(max-width:600px){body{font-size:11px}button{font-size:11px;padding:4px 6px}#pw{width:120px}}
 </style>
 <div class="bar"><input id="pw" type="password" placeholder="Password admin"><button id="go">Masuk</button><b id="sum"></b></div>
 <div class="bar">
@@ -17,8 +24,8 @@ dt{font-weight:600;margin-top:6px}dd{margin:0 0 0 12px;color:#444}
 <button class="g" id="sls">Selesaikan ujian semua</button>
 <label><input type="checkbox" id="arsip"> tampilkan arsip</label>
 </div>
+<details id="legbox" hidden><summary><b>Arti jenis pelanggaran</b> (ketuk untuk buka/tutup)</summary><dl id="leg"></dl></details>
 <table id="t"></table>
-<h3>Arti jenis pelanggaran</h3><dl id="leg"></dl>
 <script>
 const $ = id => document.getElementById(id);
 let pw = '', timer;
@@ -35,6 +42,7 @@ const wib = s => new Date(s).toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakar
 async function load() {
   const r = await fetch('/api/admin', { headers: { 'x-admin': pw } });
   if (!r.ok) return $('sum').textContent = r.status + ' ' + await r.text();
+  $('legbox').hidden = false;
   const { peserta, pel, now } = await r.json(), t = $('t'); t.textContent = '';
   const h = t.insertRow(); ['NIM', 'Nama', 'Status', 'Pelanggaran', 'Aksi'].forEach(x => { const c = document.createElement('th'); c.textContent = x; h.appendChild(c); });
   const cnt = { 'Online': 0, 'Terputus': 0, 'Belum login': 0, 'Terkunci': 0, 'Selesai': 0 };
@@ -44,9 +52,10 @@ async function load() {
     cnt[label]++;
     const rows = pel.filter(v => v.nim === p.nim && ($('arsip').checked || !v.arsip));
     const tr = t.insertRow(); if (cls === 'k' || cls === 's') tr.className = cls;
-    tr.insertCell().textContent = p.nim; tr.insertCell().textContent = p.nama;
-    const st = tr.insertCell(); st.textContent = label; st.className = cls;
-    const pc = tr.insertCell(), aktif = rows.filter(v => !v.arsip).length, arsip = rows.length - aktif;
+    const cell = (cl) => { const d = document.createElement('div'); d.className = 'c ' + (cl || ''); tr.insertCell().appendChild(d); return d; };
+    cell().textContent = p.nim; cell().textContent = p.nama;
+    const st = cell('w ' + cls); st.textContent = label;
+    const pc = cell(), aktif = rows.filter(v => !v.arsip).length, arsip = rows.length - aktif;
     pc.textContent = aktif + (arsip ? ' (+' + arsip + ' arsip)' : '');
     rows.slice(0, 3).forEach(v => {
       const d = document.createElement('small'), j = J[v.jenis] || [v.jenis, ''];
@@ -56,8 +65,8 @@ async function load() {
     const ac = tr.insertCell();
     const btn = (txt, fn) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = async () => { await fn(); load(); }; ac.appendChild(b); };
     const terbuka = !(p.terkunci || p.selesai);
-    btn(terbuka ? 'Kunci' : 'Buka kunci', () => api({ aksi: terbuka ? 'kunci' : 'buka', nim: p.nim }));
-    if (!p.selesai) btn('Selesai ujian', async () => { if (confirm('Tandai ' + p.nama + ' selesai ujian? Akses dikunci dan pelanggarannya diarsipkan.')) await api({ aksi: 'selesai', nim: p.nim }); });
+    btn(terbuka ? 'Kunci' : 'Buka', () => api({ aksi: terbuka ? 'kunci' : 'buka', nim: p.nim }));
+    if (!p.selesai) btn('Selesai', async () => { if (confirm('Tandai ' + p.nama + ' selesai ujian? Akses dikunci dan pelanggarannya diarsipkan.')) await api({ aksi: 'selesai', nim: p.nim }); });
   }
   $('sum').textContent = peserta.length + ' peserta | ' + Object.entries(cnt).map(([k, v]) => k + ': ' + v).join(' | ');
 }
