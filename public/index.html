@@ -124,6 +124,16 @@ document.addEventListener('touchstart', e => { if (e.touches.length === 2) { pd 
 document.addEventListener('touchmove', e => { if (pd && e.touches.length === 2) setZoomTo(pz * dist(e.touches) / pd); }, { passive: true });
 document.addEventListener('touchend', e => { if (e.touches.length < 2) pd = 0; }, { passive: true });
 
+// laptop: cubit dua jari di touchpad dan Ctrl+scroll mouse sama-sama datang sebagai event wheel + ctrlKey; Safari memakai event gesture
+addEventListener('wheel', e => {
+  if (!e.ctrlKey || !pdfDoc) return;
+  e.preventDefault();
+  setZoomTo(z * Math.exp(-Math.max(-150, Math.min(150, e.deltaY)) * 0.002));
+}, { passive: false });
+let gz = 1;
+addEventListener('gesturestart', e => { e.preventDefault(); gz = z; });
+addEventListener('gesturechange', e => { e.preventDefault(); setZoomTo(gz * e.scale); });
+
 let lw = innerWidth;
 addEventListener('resize', () => {
   if (innerWidth === lw || !pdfDoc) return; lw = innerWidth;
